@@ -105,7 +105,18 @@ BRANCHES = (
     + [f"Vertices.position.{axis}" for axis in "xyz"]
     + [f"BeamSpot.position.{axis}" for axis in "xy"]
     + ["EventHeader.eventNumber", "EventHeader.runNumber"]
+    + ["ClassBitset"]
 )
+
+# ALEPH event class 16 (hadronic Z selection) is bit 16 of the class word KCLASW
+CLASS16_BIT = 15
+
+
+def is_class16(events):
+    """Boolean [events]: the event passes the ALEPH class-16 hadronic selection."""
+    class_word = events["ClassBitset"]
+    word = ak.to_numpy(ak.fill_none(ak.firsts(class_word), 0)).astype(np.int64)
+    return (ak.to_numpy(ak.num(class_word)) > 0) & (((word >> CLASS16_BIT) & 1) == 1)
 
 
 def pid_flags(pid_type):
@@ -369,15 +380,26 @@ def aleph_inputs(filepath):
         "vertex": vertex,
         "has_vertex": has_vertex,
         "event_number": ak.to_numpy(ak.firsts(events["EventHeader.eventNumber"])),
-        "event_columns": reference,
+        "event_columns": reference | {"event_is_class16": is_class16(events).astype(np.int32)},
     }
 
 
 def process_file(filepath, cfg, sample, file_number):
     """Event table and unlabelled jet tables {name: table or None} of one ALEPH file."""
     sample_cfg = cfg.samples[sample]
+    inputs = aleph_inputs(filepath)
+    event_selection = cfg.get("event_selection")
+    if event_selection not in (None, "class16"):
+        raise ValueError(f"Unknown event_selection {event_selection} (null or class16)")
+    particle_min_energy = cfg.get("particle_min_energy")
     event_table = build_event_table(
-        **aleph_inputs(filepath),
+        **inputs,
+        event_mask=(
+            inputs["event_columns"]["event_is_class16"] == 1
+            if event_selection == "class16"
+            else None
+        ),
+        particle_min_energy=dict(particle_min_energy) if particle_min_energy else None,
         sqrt_s=float(sample_cfg.sqrt_s),
         file_number=file_number,
         events_per_file_max=int(sample_cfg.events_per_file_max),

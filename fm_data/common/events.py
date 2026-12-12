@@ -74,6 +74,28 @@ def pid_flags_from_pdg(pdg):
     return flags
 
 
+def select_particles(particles, min_energy):
+    """Drop PFOs below a minimum energy per particle type.
+
+    Parameters
+    ----------
+    particles : dict
+        PFO columns [events, PFOs] with the `part_is*` flags of PID_FLAGS.
+    min_energy : dict
+        {type: min. energy in GeV}, type = flag without "part_is" ("Photon", "NeutralHadron",
+        "ChargedHadron", "Electron", "Muon"); types not listed are kept. Used to apply common
+        thresholds to different detectors.
+    """
+    unknown = set(min_energy) - {flag[len("part_is"):] for flag in PID_FLAGS}
+    if unknown:
+        raise ValueError(f"Unknown particle types in particle_min_energy: {sorted(unknown)}")
+    keep = ak.ones_like(particles["part_energy"], dtype=bool)
+    for ptype, threshold in min_energy.items():
+        is_type = particles[f"part_is{ptype}"] == 1
+        keep = keep & ~(is_type & (particles["part_energy"] < float(threshold)))
+    return {name: values[keep] for name, values in particles.items()}
+
+
 def add_significances(columns):
     for name in ("dxy", "dz", "d3"):
         columns[f"part_{name}_sig"] = significance(
@@ -93,6 +115,8 @@ def build_event_table(
     all_samples,
     sqrt_s,
     event_columns=None,
+    particle_min_energy=None,
+    event_mask=None,
 ):
     """One row per event: event id, sqrt(s), process labels, event variables and all PFOs
     sorted by energy (descending, ties broken by the PFO index in the file).
@@ -121,6 +145,11 @@ def build_event_table(
     event_columns : dict, optional
         Further event-level columns {name: np.ndarray [events]} (e.g. the ALEPH reference
         point of the impact parameters).
+    particle_min_energy : dict, optional
+        Min. PFO energy per particle type, see `select_particles` (applied before the
+        sorting; `part_pfo_index` keeps the index of the PFO in the file).
+    event_mask : np.ndarray, optional
+        Boolean [events]: only these events are kept (e.g. the ALEPH class-16 selection).
 
     Returns
     -------
@@ -133,6 +162,8 @@ def build_event_table(
     entry = np.arange(n_events, dtype=np.int64)
     particles = dict(particles)
     particles["part_pfo_index"] = ak.local_index(particles["part_energy"], axis=1)
+    if particle_min_energy:
+        particles = select_particles(particles, dict(particle_min_energy))
 
     # sort by energy (stable: equal energies stay in the order of the file)
     order = ak.argsort(-particles["part_energy"], axis=1, stable=True)
@@ -154,6 +185,8 @@ def build_event_table(
     }
 
     keep = ak.to_numpy(ak.num(particles["part_energy"]) > 0)
+    if event_mask is not None:
+        keep = keep & np.asarray(event_mask, dtype=bool)
     particles = {name: values[keep] for name, values in particles.items()}
     n_kept = int(np.sum(keep))
     sqrt_s = np.broadcast_to(np.asarray(sqrt_s, dtype=np.float32), (n_events,))

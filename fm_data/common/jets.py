@@ -351,6 +351,12 @@ def build_jet_table(
         & (np.abs(jets.eta) < selection["max_abs_eta"])
         & ~has_bad_particle
     )
+    if selection.get("veto_leptons", False):
+        # hadronic jets only (as ml-tau-data): no reconstructed electron or muon in the jet
+        has_lepton = ak.any(
+            (jet_particles["part_isElectron"] == 1) | (jet_particles["part_isMuon"] == 1), axis=2
+        )
+        jet_mask = jet_mask & ~has_lepton
     per_event_jets = {
         "jet_index": ak.local_index(jets, axis=1),
         "jet_event_row": ak.broadcast_arrays(ak.local_index(jets, axis=0), jets.pt)[0],
